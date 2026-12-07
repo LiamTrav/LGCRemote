@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -42,7 +43,10 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var tabBar: View
-    private lateinit var tabViews: List<TextView>
+    private class Tab(val box: LinearLayout, val icon: ImageView, val label: TextView)
+
+    private lateinit var tabViews: List<Tab>
+    private var lastVolAt = 0L
     private lateinit var statusView: TextView
     private lateinit var remotePage: View
     private lateinit var pointerPage: View
@@ -215,7 +219,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         TvClient.setup(this)
         setContentView(buildUi())
-        // Lets the "LG Remote is ready" notification show. The connection still works without it.
+        // Lets the "LGC TV is ready" notification show. The connection still works without it.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -253,6 +257,27 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    private fun isVolumeKey(code: Int) = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    /** With the TV connected, the phone's volume buttons press the TV's volume instead. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && TvClient.state == TvState.CONNECTED) {
+            val now = SystemClock.uptimeMillis()
+            // Holding the button repeats, but no faster than the on-screen volume buttons.
+            if (event.repeatCount == 0 || now - lastVolAt >= 110) {
+                lastVolAt = now
+                TvClient.button(if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) "VOLUMEUP" else "VOLUMEDOWN")
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && TvClient.state == TvState.CONNECTED) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (forceSetup) {
@@ -273,19 +298,32 @@ class MainActivity : Activity() {
         }
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tabViews = listOf("Remote", "Pointer").mapIndexed { i, n ->
-            TextView(this).apply {
-                text = n
-                textSize = 15f
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(12))
-                setOnClickListener {
-                    current = i
-                    showPages()
+        tabViews = listOf("Remote" to R.drawable.ic_tab_remote, "Pointer" to R.drawable.ic_tab_pointer)
+            .mapIndexed { i, (n, res) ->
+                val icon = ImageView(this).apply {
+                    setImageResource(res)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                 }
+                val label = TextView(this).apply {
+                    text = n
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                }
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    contentDescription = n
+                    setPadding(0, dp(8), 0, dp(6))
+                    addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)))
+                    addView(label, LinearLayout.LayoutParams(WRAP, WRAP))
+                    setOnClickListener {
+                        current = i
+                        showPages()
+                    }
+                }
+                Tab(box, icon, label)
             }
-        }
-        for (t in tabViews) bar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         tabBar = bar
         root.addView(bar, MATCH, WRAP)
 
@@ -335,7 +373,13 @@ class MainActivity : Activity() {
         page.addView(
             row(
                 1f, power, tvBtn,
-                act("Input") { chooseInput() },
+                IconButton(this, IconButton.INPUT, col("#3A3A3A")).apply {
+                    contentDescription = "Input"
+                    setOnClickListener {
+                        buzz(it)
+                        chooseInput()
+                    }
+                },
                 hpBtn,
                 iconKey(IconButton.SETTINGS, "MENU", "Settings")
             )
@@ -344,7 +388,7 @@ class MainActivity : Activity() {
         for (digits in listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))) {
             page.addView(row(0.9f, *digits.map { key(it, it, 20f) }.toTypedArray()))
         }
-        page.addView(row(0.9f, key("Subs", "CC"), key("0", "0", 20f), key("Info", "INFO")))
+        page.addView(row(0.9f, iconKey(IconButton.SUBS, "CC", "Subtitles"), key("0", "0", 20f), iconKey(IconButton.INFO, "INFO", "Info")))
 
         page.addView(
             row(
@@ -385,7 +429,15 @@ class MainActivity : Activity() {
         }
         page.addView(zone)
 
-        page.addView(row(1f, key("Back", "BACK"), key("Home", "HOME"), key("Guide", "GUIDE"), key("Exit", "EXIT")))
+        page.addView(
+            row(
+                1f,
+                iconKey(IconButton.BACK, "BACK", "Back"),
+                iconKey(IconButton.HOME, "HOME", "Home"),
+                iconKey(IconButton.GUIDE, "GUIDE", "Guide"),
+                iconKey(IconButton.EXIT, "EXIT", "Exit")
+            )
+        )
 
         page.addView(
             row(
@@ -441,11 +493,11 @@ class MainActivity : Activity() {
                 toggleTvKeyboard()
             }
         }
-        page.addView(rowFixed(56, kbBtn, key("Back", "BACK", 16f)))
+        page.addView(rowFixed(56, kbBtn, iconKey(IconButton.BACK, "BACK", "Back")))
         page.addView(
             rowFixed(
                 48,
-                key("Home", "HOME"),
+                iconKey(IconButton.HOME, "HOME", "Home"),
                 iconKey(IconButton.VOL_DOWN, "VOLUMEDOWN", "Volume down", repeat = true),
                 iconKey(IconButton.MUTE, "MUTE", "Mute"),
                 iconKey(IconButton.VOL_UP, "VOLUMEUP", "Volume up", repeat = true)
@@ -517,9 +569,11 @@ class MainActivity : Activity() {
         tabViews.forEachIndexed { i, t ->
             val selected = i == current
             val r = dpf(10f)
-            t.setTextColor(col(if (selected) "#1E1E1E" else "#E6E6E6"))
-            t.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            t.background = GradientDrawable().apply {
+            val fg = col(if (selected) "#1E1E1E" else "#E6E6E6")
+            t.label.setTextColor(fg)
+            t.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            t.icon.setColorFilter(fg)
+            t.box.background = GradientDrawable().apply {
                 setColor(col(if (selected) "#BDBDBD" else "#5A5A5A"))
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
@@ -594,12 +648,22 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(24), dp(18), dp(24), dp(6))
-            addView(tv("TV", 20f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(tv("LGC TV", 20f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(tv("v" + versionName(), 12f, col("#BDBDBD")))
         }
-        AlertDialog.Builder(this).setCustomTitle(title).setItems(items.map { it.first }.toTypedArray()) { _, i ->
+        val dialog = AlertDialog.Builder(this).setCustomTitle(title).setItems(items.map { it.first }.toTypedArray()) { _, i ->
             items[i].second()
         }.show()
+        // Bottom sheet: full width, stuck to the bottom of the screen, square bottom corners.
+        dialog.window?.apply {
+            setLayout(MATCH, WRAP)
+            setGravity(Gravity.BOTTOM)
+            val r = dpf(16f)
+            setBackgroundDrawable(GradientDrawable().apply {
+                setColor(col("#2B2B2B"))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            })
+        }
     }
 
     private fun startRecordingUi() {

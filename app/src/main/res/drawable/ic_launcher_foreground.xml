@@ -4,19 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- remote body -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M42,24 L66,24 A4,4 0 0 1 70,28 L70,80 A4,4 0 0 1 66,84 L42,84 A4,4 0 0 1 38,80 L38,28 A4,4 0 0 1 42,24 Z" />
-    <!-- d-pad ring -->
-    <path
-        android:strokeColor="#1E6BFF"
-        android:strokeWidth="3"
-        android:pathData="M45,46 A9,9 0 1 1 63,46 A9,9 0 1 1 45,46 Z" />
-    <!-- buttons -->
-    <path
-        android:strokeColor="#1B2A41"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:pathData="M46,68 L50,68 M58,68 L62,68 M46,75 L62,75" />
+    <path android:fillColor="#3A3A3A" android:strokeColor="#8A8A8A" android:strokeWidth="1.5" android:pathData="M46 22h16a8 8 0 0 1 8 8v48a8 8 0 0 1 -8 8h-16a8 8 0 0 1 -8 -8v-48a8 8 0 0 1 8 -8z" />
+    <path android:fillColor="#E04545" android:pathData="M49.5 31a4.5 4.5 0 1 0 9.0 0a4.5 4.5 0 1 0 -9.0 0z" />
+    <path android:fillColor="#5A5A5A" android:pathData="M40 52a14 14 0 1 0 28 0a14 14 0 1 0 -28 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54 41.5L51.5 45H56.5Z M54 62.5L51.5 59H56.5Z M43.5 52L47 49.5V54.5Z M64.5 52L61 49.5V54.5Z" />
+    <path android:fillColor="#E53935" android:pathData="M41.5 70h3a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z" />
+    <path android:fillColor="#66BB6A" android:pathData="M49 70h3a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z" />
+    <path android:fillColor="#FDD835" android:pathData="M56.5 70h3a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z" />
+    <path android:fillColor="#1E3FA8" android:pathData="M64 70h3a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z" />
+    <path android:fillColor="#5A5A5A" android:pathData="M42.5 77h7.0a1.5 1.5 0 0 1 1.5 1.5v2.0a1.5 1.5 0 0 1 -1.5 1.5h-7.0a1.5 1.5 0 0 1 -1.5 -1.5v-2.0a1.5 1.5 0 0 1 1.5 -1.5z" />
+    <path android:fillColor="#5A5A5A" android:pathData="M58.5 77h7.0a1.5 1.5 0 0 1 1.5 1.5v2.0a1.5 1.5 0 0 1 -1.5 1.5h-7.0a1.5 1.5 0 0 1 -1.5 -1.5v-2.0a1.5 1.5 0 0 1 1.5 -1.5z" />
 </vector>

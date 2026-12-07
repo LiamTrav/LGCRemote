@@ -7,11 +7,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.View
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** A button that draws a simple glyph (power, play, volume...) so it looks the same on every phone. */
 class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
@@ -30,6 +29,13 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         const val ANTENNA = 10
         const val HEADPHONES = 11
         const val KEYBOARD = 12
+        const val BACK = 13
+        const val INPUT = 14
+        const val HOME = 15
+        const val INFO = 16
+        const val SUBS = 17
+        const val EXIT = 18
+        const val GUIDE = 19
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -40,6 +46,20 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         strokeJoin = Paint.Join.ROUND
     }
     private val path = Path()
+
+    /** Icons drawn from vector files; the other kinds are drawn by hand in onDraw. */
+    private val icon: Drawable? = when (kind) {
+        SETTINGS -> R.drawable.ic_settings
+        ANTENNA -> R.drawable.ic_antenna
+        BACK -> R.drawable.ic_back
+        INPUT -> R.drawable.ic_input
+        HOME -> R.drawable.ic_home
+        INFO -> R.drawable.ic_info
+        SUBS -> R.drawable.ic_subs
+        EXIT -> R.drawable.ic_exit
+        GUIDE -> R.drawable.ic_guide
+        else -> 0
+    }.let { if (it != 0) ctx.getDrawable(it)?.mutate() else null }
     private val oval = RectF()
 
     init {
@@ -86,6 +106,15 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
+        val ic = icon
+        if (ic != null) {
+            val sz = (minOf(width, height) * 0.58f).toInt()
+            val l = (width - sz) / 2
+            val t = (height - sz) / 2
+            ic.setBounds(l, t, l + sz, t + sz)
+            ic.draw(canvas)
+            return
+        }
         val s = minOf(width, height) * 0.22f
         when (kind) {
             PLAY -> tri(canvas, cx - s * 0.6f, cy, s, true)
@@ -111,17 +140,6 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
             VOL_UP -> speaker(canvas, cx, cy, s, 0)
             VOL_DOWN -> speaker(canvas, cx, cy, s, 1)
             MUTE -> speaker(canvas, cx, cy, s, 2)
-            SETTINGS -> {
-                stroke.strokeWidth = s * 0.34f
-                canvas.drawCircle(cx, cy, s * 0.7f, stroke)
-                stroke.strokeWidth = s * 0.42f
-                for (i in 0 until 8) {
-                    val ang = Math.toRadians(i * 45.0)
-                    val c0 = cos(ang).toFloat()
-                    val s0 = sin(ang).toFloat()
-                    canvas.drawLine(cx + c0 * s * 1.0f, cy + s0 * s * 1.0f, cx + c0 * s * 1.35f, cy + s0 * s * 1.35f, stroke)
-                }
-            }
             HEADPHONES -> {
                 stroke.strokeWidth = s * 0.3f
                 oval.set(cx - s * 1.2f, cy - s * 1.3f, cx + s * 1.2f, cy + s * 1.1f)
@@ -137,13 +155,6 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
                     canvas.drawCircle(cx + i * s * 0.75f, cy + j * s * 0.5f, s * 0.12f, fill)
                 }
                 canvas.drawLine(cx - s * 0.7f, cy + s * 0.5f, cx + s * 0.7f, cy + s * 0.5f, stroke)
-            }
-            ANTENNA -> {
-                stroke.strokeWidth = s * 0.24f
-                oval.set(cx - s * 1.4f, cy - s * 0.35f, cx + s * 1.4f, cy + s * 1.2f)
-                canvas.drawRoundRect(oval, s * 0.25f, s * 0.25f, stroke)
-                canvas.drawLine(cx, cy - s * 0.35f, cx - s * 0.9f, cy - s * 1.35f, stroke)
-                canvas.drawLine(cx, cy - s * 0.35f, cx + s * 0.9f, cy - s * 1.35f, stroke)
             }
         }
     }

@@ -70,7 +70,7 @@ class KeepAliveService : Service() {
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "LG Remote connection", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "LGC TV connection", NotificationManager.IMPORTANCE_LOW)
             )
             val open = PendingIntent.getActivity(
                 this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -80,7 +80,7 @@ class KeepAliveService : Service() {
                 PendingIntent.FLAG_IMMUTABLE
             )
             val n = Notification.Builder(this, CHANNEL)
-                .setContentTitle("LG Remote is ready")
+                .setContentTitle("LGC TV is ready")
                 .setContentText("Keeping the TV connection open")
                 .setSmallIcon(R.drawable.ic_stat_remote)
                 .setContentIntent(open)
