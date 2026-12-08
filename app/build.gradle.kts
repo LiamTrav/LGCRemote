@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.liam.lgremote"
-        minSdk = 28
+        minSdk = 26
         targetSdk = 34
         versionCode = 4
         versionName = "0.4"
