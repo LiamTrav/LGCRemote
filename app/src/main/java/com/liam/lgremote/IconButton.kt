@@ -109,9 +109,10 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         val ic = icon
         if (ic != null) {
             val sz = (minOf(width, height) * 0.58f).toInt()
-            val l = (width - sz) / 2
+            val w = if (ic.intrinsicHeight > 0) sz * ic.intrinsicWidth / ic.intrinsicHeight else sz
+            val l = (width - w) / 2
             val t = (height - sz) / 2
-            ic.setBounds(l, t, l + sz, t + sz)
+            ic.setBounds(l, t, l + w, t + sz)
             ic.draw(canvas)
             return
         }
