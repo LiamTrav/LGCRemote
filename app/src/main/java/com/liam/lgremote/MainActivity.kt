@@ -3,12 +3,12 @@ package com.liam.lgremote
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.Dialog
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -26,7 +26,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -40,15 +39,13 @@ import android.widget.Toast
 
 private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-private const val TAB_TALL = 52
-private const val TAB_SHORT = 44
 
 class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var tabBar: View
-    private class Tab(val box: LinearLayout, val icon: ImageView)
+    private class Tab(val box: LinearLayout, val icon: ImageView, val label: TextView)
 
     private lateinit var tabViews: List<Tab>
     private var lastVolAt = 0L
@@ -66,6 +63,11 @@ class MainActivity : Activity() {
     private var current = 0
     private var forceSetup = false
     private var scanning = false
+
+    /** True on a large screen held in landscape: Remote and Pointer are shown side by side. */
+    private var split = false
+    private lateinit var frame: FrameLayout
+    private lateinit var pointerBottomRow: View
 
     // ------------------------------------------------------------ small UI helpers
 
@@ -222,14 +224,57 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Phones stay portrait. Tablets (600dp or more) may rotate, and follow the system rotation lock.
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        split = wantsSplit(resources.configuration)
         TvClient.setup(this)
         setContentView(buildUi())
+        layoutPages()
         // Lets the "LGC TV is ready" notification show. The connection still works without it.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
+    }
+
+    private fun wantsSplit(c: Configuration) = c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        split = wantsSplit(newConfig)
+        layoutPages()
+        showPages()
+    }
+
+    /**
+     * Portrait: every page fills the screen and the tabs choose which one is visible.
+     * Split: the remote gets a column about half the screen height wide (it is a tall layout) and the
+     * pointer takes the rest. The sizes are recalculated whenever the frame changes size.
+     */
+    private fun layoutPages() {
+        if (!::frame.isInitialized) return
+        var remoteLp = FrameLayout.LayoutParams(MATCH, MATCH)
+        var pointerLp = FrameLayout.LayoutParams(MATCH, MATCH)
+        if (split) {
+            val w = if (frame.width > 0) frame.width else resources.displayMetrics.widthPixels
+            val h = if (frame.height > 0) frame.height else resources.displayMetrics.heightPixels
+            val remoteW = (h * 0.5f).toInt().coerceAtLeast(dp(280)).coerceAtMost(w / 2)
+            remoteLp = FrameLayout.LayoutParams(remoteW, MATCH, Gravity.START)
+            pointerLp = FrameLayout.LayoutParams(MATCH, MATCH).apply { leftMargin = remoteW + dp(12) }
+        }
+        val curR = remotePage.layoutParams as? FrameLayout.LayoutParams
+        val curP = pointerPage.layoutParams as? FrameLayout.LayoutParams
+        if (curR == null || curP == null || curR.width != remoteLp.width || curP.leftMargin != pointerLp.leftMargin) {
+            remotePage.layoutParams = remoteLp
+            pointerPage.layoutParams = pointerLp
+        }
+        // The pointer's Home/Volume row repeats what the remote beside it already has.
+        pointerBottomRow.visibility = if (split) View.GONE else View.VISIBLE
     }
 
     @Suppress("DEPRECATION")
@@ -302,29 +347,33 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-        }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabViews = listOf("Remote" to R.drawable.ic_tab_remote, "Pointer" to R.drawable.ic_tab_pointer)
             .mapIndexed { i, (n, res) ->
                 val icon = ImageView(this).apply {
                     setImageResource(res)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
+                val label = TextView(this).apply {
+                    text = n
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                }
                 val box = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     contentDescription = n
-                    addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)))
+                    setPadding(0, dp(8), 0, dp(6))
+                    addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)))
+                    addView(label, LinearLayout.LayoutParams(WRAP, WRAP))
                     setOnClickListener {
                         current = i
                         showPages()
                     }
                 }
-                Tab(box, icon)
+                Tab(box, icon, label)
             }
-        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, dp(TAB_TALL), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         tabBar = bar
         root.addView(bar, MATCH, WRAP)
 
@@ -340,8 +389,11 @@ class MainActivity : Activity() {
         remotePage = remotePage()
         pointerPage = pointerPage()
         setupPage = setupPage()
-        val frame = FrameLayout(this)
+        frame = FrameLayout(this)
         for (p in listOf(remotePage, pointerPage, setupPage)) frame.addView(p, FrameLayout.LayoutParams(MATCH, MATCH))
+        frame.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) frame.post { layoutPages() }
+        }
         root.addView(frame, LinearLayout.LayoutParams(MATCH, 0, 1f))
         return root
     }
@@ -495,15 +547,14 @@ class MainActivity : Activity() {
             }
         }
         page.addView(rowFixed(56, kbBtn, iconKey(IconButton.BACK, "BACK", "Back")))
-        page.addView(
-            rowFixed(
+        pointerBottomRow = rowFixed(
                 48,
                 iconKey(IconButton.HOME, "HOME", "Home"),
                 iconKey(IconButton.VOL_DOWN, "VOLUMEDOWN", "Volume down", repeat = true),
                 iconKey(IconButton.MUTE, "MUTE", "Mute"),
                 iconKey(IconButton.VOL_UP, "VOLUMEUP", "Volume up", repeat = true)
             )
-        )
+        page.addView(pointerBottomRow)
         return page
     }
 
@@ -561,21 +612,23 @@ class MainActivity : Activity() {
 
     private fun showPages() {
         val setup = TvClient.state == TvState.NOT_SET_UP || forceSetup
-        if ((setup || current != 1) && ::tvText.isInitialized && tvText.visibility == View.VISIBLE) toggleTvKeyboard()
+        val showRemote = !setup && (split || current == 0)
+        val showPointer = !setup && (split || current == 1)
+        if (!showPointer && ::tvText.isInitialized && tvText.visibility == View.VISIBLE) toggleTvKeyboard()
         setupPage.visibility = if (setup) View.VISIBLE else View.GONE
-        remotePage.visibility = if (!setup && current == 0) View.VISIBLE else View.GONE
-        pointerPage.visibility = if (!setup && current == 1) View.VISIBLE else View.GONE
-        tabBar.visibility = if (setup) View.GONE else View.VISIBLE
+        remotePage.visibility = if (showRemote) View.VISIBLE else View.GONE
+        pointerPage.visibility = if (showPointer) View.VISIBLE else View.GONE
+        tabBar.visibility = if (setup || split) View.GONE else View.VISIBLE
         statusView.visibility = if (setup) View.GONE else View.VISIBLE
         tabViews.forEachIndexed { i, t ->
             val selected = i == current
             val r = dpf(10f)
-            t.icon.setColorFilter(col(if (selected) "#FFFFFF" else "#BDBDBD"))
-            // Active tab: mid-grey and full height. Inactive: dark like the buttons, slightly shorter.
-            (t.box.layoutParams as LinearLayout.LayoutParams).height = dp(if (selected) TAB_TALL else TAB_SHORT)
-            t.box.requestLayout()
+            val fg = col(if (selected) "#1E1E1E" else "#E6E6E6")
+            t.label.setTextColor(fg)
+            t.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            t.icon.setColorFilter(fg)
             t.box.background = GradientDrawable().apply {
-                setColor(col(if (selected) "#5A5A5A" else "#3A3A3A"))
+                setColor(col(if (selected) "#BDBDBD" else "#5A5A5A"))
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
         }
@@ -623,7 +676,6 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val inverted = Prefs.bool(this, "invScroll", false)
-        val volOn = Prefs.bool(this, "volScreenOff", true)
         val cur = Prefs.int(this, "scrollUnit", 5)
         val idx = speeds.indexOfFirst { it.second == cur }.coerceAtLeast(0)
         val recLabel = if (TvClient.hasSequence()) "Re-record headphones sequence" else "Record headphones sequence"
@@ -644,58 +696,28 @@ class MainActivity : Activity() {
             "Scroll direction: " + (if (inverted) "inverted" else "normal") to {
                 Prefs.setBool(this, "invScroll", !inverted)
             },
-            "Volume buttons with screen off: " + (if (volOn) "on" else "off") to {
-                Prefs.setBool(this, "volScreenOff", !volOn)
-                KeepAliveService.refresh()
-            },
             "Show log" to { showLog() }
         )
-        showSheet(items)
-    }
-
-    /** Bottom sheet: one flat dark colour, full width, stuck to the bottom of the screen, square bottom corners. */
-    private fun showSheet(items: List<Pair<String, () -> Unit>>) {
-        val dlg = Dialog(this)
-        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val r = dpf(16f)
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(col("#2B2B2B"))
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            }
-        }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(18), dp(24), dp(10))
+            setPadding(dp(24), dp(18), dp(24), dp(6))
             addView(tv("LGC TV", 20f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(tv("v" + versionName(), 12f, col("#BDBDBD")))
         }
-        panel.addView(title, MATCH, WRAP)
-        panel.addView(View(this).apply { setBackgroundColor(col("#4A4A4A")) }, LinearLayout.LayoutParams(MATCH, dp(1)).apply {
-            setMargins(dp(16), 0, dp(16), 0)
-        })
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for ((label, action) in items) {
-            list.addView(tv(label, 17f).apply {
-                setPadding(dp(24), dp(16), dp(24), dp(16))
-                background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, ColorDrawable(Color.WHITE))
-                setOnClickListener {
-                    dlg.dismiss()
-                    action()
-                }
-            }, MATCH, WRAP)
-        }
-        panel.addView(ScrollView(this).apply { addView(list) }, MATCH, WRAP)
-        dlg.setContentView(panel)
-        dlg.setCanceledOnTouchOutside(true)
-        dlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val dialog = AlertDialog.Builder(this).setCustomTitle(title).setItems(items.map { it.first }.toTypedArray()) { _, i ->
+            items[i].second()
+        }.show()
+        // Bottom sheet: full width, stuck to the bottom of the screen, square bottom corners.
+        dialog.window?.apply {
             setLayout(MATCH, WRAP)
             setGravity(Gravity.BOTTOM)
+            val r = dpf(16f)
+            setBackgroundDrawable(GradientDrawable().apply {
+                setColor(col("#2B2B2B"))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            })
         }
-        dlg.show()
     }
 
     private fun startRecordingUi() {
