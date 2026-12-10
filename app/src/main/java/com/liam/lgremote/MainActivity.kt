@@ -3,12 +3,14 @@ package com.liam.lgremote
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -26,6 +28,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -39,13 +42,15 @@ import android.widget.Toast
 
 private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+private const val TAB_TALL = 52
+private const val TAB_SHORT = 44
 
 class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var tabBar: View
-    private class Tab(val box: LinearLayout, val icon: ImageView, val label: TextView)
+    private class Tab(val box: LinearLayout, val icon: ImageView)
 
     private lateinit var tabViews: List<Tab>
     private var lastVolAt = 0L
@@ -347,33 +352,29 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
 
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
         tabViews = listOf("Remote" to R.drawable.ic_tab_remote, "Pointer" to R.drawable.ic_tab_pointer)
             .mapIndexed { i, (n, res) ->
                 val icon = ImageView(this).apply {
                     setImageResource(res)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                val label = TextView(this).apply {
-                    text = n
-                    textSize = 11f
-                    gravity = Gravity.CENTER
-                }
                 val box = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     contentDescription = n
-                    setPadding(0, dp(8), 0, dp(6))
-                    addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)))
-                    addView(label, LinearLayout.LayoutParams(WRAP, WRAP))
+                    addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)))
                     setOnClickListener {
                         current = i
                         showPages()
                     }
                 }
-                Tab(box, icon, label)
+                Tab(box, icon)
             }
-        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, dp(TAB_TALL), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         tabBar = bar
         root.addView(bar, MATCH, WRAP)
 
@@ -623,12 +624,12 @@ class MainActivity : Activity() {
         tabViews.forEachIndexed { i, t ->
             val selected = i == current
             val r = dpf(10f)
-            val fg = col(if (selected) "#1E1E1E" else "#E6E6E6")
-            t.label.setTextColor(fg)
-            t.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            t.icon.setColorFilter(fg)
+            t.icon.setColorFilter(col(if (selected) "#FFFFFF" else "#BDBDBD"))
+            // Active tab: mid-grey and full height. Inactive: dark like the buttons, slightly shorter.
+            (t.box.layoutParams as LinearLayout.LayoutParams).height = dp(if (selected) TAB_TALL else TAB_SHORT)
+            t.box.requestLayout()
             t.box.background = GradientDrawable().apply {
-                setColor(col(if (selected) "#BDBDBD" else "#5A5A5A"))
+                setColor(col(if (selected) "#5A5A5A" else "#3A3A3A"))
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
         }
@@ -676,6 +677,7 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val inverted = Prefs.bool(this, "invScroll", false)
+        val volOn = Prefs.bool(this, "volScreenOff", true)
         val cur = Prefs.int(this, "scrollUnit", 5)
         val idx = speeds.indexOfFirst { it.second == cur }.coerceAtLeast(0)
         val recLabel = if (TvClient.hasSequence()) "Re-record headphones sequence" else "Record headphones sequence"
@@ -696,28 +698,58 @@ class MainActivity : Activity() {
             "Scroll direction: " + (if (inverted) "inverted" else "normal") to {
                 Prefs.setBool(this, "invScroll", !inverted)
             },
+            "Volume buttons with screen off: " + (if (volOn) "on" else "off") to {
+                Prefs.setBool(this, "volScreenOff", !volOn)
+                KeepAliveService.refresh()
+            },
             "Show log" to { showLog() }
         )
+        showSheet(items)
+    }
+
+    /** Bottom sheet: one flat dark colour, full width, stuck to the bottom of the screen, square bottom corners. */
+    private fun showSheet(items: List<Pair<String, () -> Unit>>) {
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val r = dpf(16f)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(col("#2B2B2B"))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+        }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(18), dp(24), dp(6))
+            setPadding(dp(24), dp(18), dp(24), dp(10))
             addView(tv("LGC TV", 20f).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(tv("v" + versionName(), 12f, col("#BDBDBD")))
         }
-        val dialog = AlertDialog.Builder(this).setCustomTitle(title).setItems(items.map { it.first }.toTypedArray()) { _, i ->
-            items[i].second()
-        }.show()
-        // Bottom sheet: full width, stuck to the bottom of the screen, square bottom corners.
-        dialog.window?.apply {
+        panel.addView(title, MATCH, WRAP)
+        panel.addView(View(this).apply { setBackgroundColor(col("#4A4A4A")) }, LinearLayout.LayoutParams(MATCH, dp(1)).apply {
+            setMargins(dp(16), 0, dp(16), 0)
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((label, action) in items) {
+            list.addView(tv(label, 17f).apply {
+                setPadding(dp(24), dp(16), dp(24), dp(16))
+                background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, ColorDrawable(Color.WHITE))
+                setOnClickListener {
+                    dlg.dismiss()
+                    action()
+                }
+            }, MATCH, WRAP)
+        }
+        panel.addView(ScrollView(this).apply { addView(list) }, MATCH, WRAP)
+        dlg.setContentView(panel)
+        dlg.setCanceledOnTouchOutside(true)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(MATCH, WRAP)
             setGravity(Gravity.BOTTOM)
-            val r = dpf(16f)
-            setBackgroundDrawable(GradientDrawable().apply {
-                setColor(col("#2B2B2B"))
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            })
         }
+        dlg.show()
     }
 
     private fun startRecordingUi() {

@@ -104,6 +104,22 @@ object TvClient {
     @Volatile
     var onChange: (() -> Unit)? = null
 
+    /** Called (on the main thread) whenever the connection state or model name changes. Used by the keep-alive service. */
+    @Volatile
+    var onState: (() -> Unit)? = null
+
+    /** One-line status, as shown at the top of the app and in the notification. */
+    fun statusLine(): String {
+        val model = if (modelName.isNotEmpty()) " \u00B7 " + modelName else ""
+        return when (state) {
+            TvState.CONNECTED -> "Connected$model"
+            TvState.CONNECTING -> "Connecting\u2026"
+            TvState.PAIRING -> message
+            TvState.OFFLINE -> message + model
+            TvState.NOT_SET_UP -> "Not set up"
+        }
+    }
+
     /** Short messages for the user (shown as a toast). */
     @Volatile
     var onNotice: ((String) -> Unit)? = null
@@ -556,7 +572,10 @@ object TvClient {
     private fun set(s: TvState, m: String) {
         state = s
         message = m
-        main.post { onChange?.invoke() }
+        main.post {
+            onChange?.invoke()
+            onState?.invoke()
+        }
     }
 
     private fun logIt(s: String) {
@@ -738,7 +757,10 @@ object TvClient {
             if (ok && m.isNotEmpty()) {
                 modelName = m
                 Prefs.setStr(app, "model", m)
-                main.post { onChange?.invoke() }
+                main.post {
+                    onChange?.invoke()
+                    onState?.invoke()
+                }
             }
         }
 
