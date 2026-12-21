@@ -702,6 +702,7 @@ class MainActivity : Activity() {
                 Prefs.setBool(this, "volScreenOff", !volOn)
                 KeepAliveService.refresh()
             },
+            "Hold test" to { showHoldTest() },
             "Show log" to { showLog() }
         )
         showSheet(items)
@@ -778,6 +779,41 @@ class MainActivity : Activity() {
             else "Nothing was recorded, so nothing was saved."
         )
         refresh()
+    }
+
+    /** Temporary screen for finding out whether the TV accepts a held button over the network. */
+    private fun showHoldTest() {
+        fun holdable(label: String, press: (Boolean) -> Unit) = darkBtn(label).also { b ->
+            b.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        buzz(v)
+                        press(true)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> press(false)
+                }
+                false
+            }
+        }
+        val keys = listOf("\u25C0" to "LEFT", "OK" to "ENTER", "\u25B6" to "RIGHT")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            addView(tv("A: down flag"))
+            addView(rowFixed(52, *keys.map { (l, n) -> holdable(l) { TvClient.testDownFlag(n, it) } }.toTypedArray()))
+            addView(tv("B: keydown / keyup"))
+            addView(rowFixed(52, *keys.map { (l, n) -> holdable(l) { TvClient.testKeyType(n, it) } }.toTypedArray()))
+            addView(tv("C: media commands (tap)"))
+            addView(rowFixed(52,
+                act("Rewind") { TvClient.testMedia("rewind") },
+                act("Fast forward") { TvClient.testMedia("fastForward") }
+            ))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Hold test")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun showLog() {
