@@ -303,30 +303,11 @@ object TvClient {
         return false
     }
 
-    // ------------------------------------------------------------ temporary hold tests
-
-    /** Test A: a normal button message with an undocumented down flag, on touch and on release. */
-    fun testDownFlag(name: String, down: Boolean) {
-        val flag = if (down) 1 else 0
-        pointerWs?.send("type:button\nname:$name\ndown:$flag\n\n")
-        logIt("Test A $name down:$flag")
-    }
-
-    /** Test B: undocumented keydown / keyup message types. */
-    fun testKeyType(name: String, down: Boolean) {
-        val type = if (down) "keydown" else "keyup"
-        pointerWs?.send("type:$type\nname:$name\n\n")
-        logIt("Test B $name $type")
-    }
-
-    /** Test C: the media playback commands, which are separate from the remote buttons. */
-    fun testMedia(command: String) {
-        val sent = request("ssap://media.controls/$command") { ok, p ->
-            val result = if (ok) "accepted" else "refused: " + p.optString("error")
-            logIt("Test C $command $result")
-            notice("$command $result")
-        }
-        if (!sent) notice("Not connected")
+    /** Holds a key over Bluetooth. False if Bluetooth isn't connected. */
+    fun hold(name: String, down: Boolean): Boolean {
+        val sent = Bt.key(name, down)
+        if (sent && down && recording) recordStep(name)
+        return sent
     }
 
     fun move(dx: Int, dy: Int) {

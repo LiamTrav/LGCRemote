@@ -11,8 +11,8 @@ android {
         applicationId = "com.liam.lgremote"
         minSdk = 28
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
     }
 
     signingConfigs {

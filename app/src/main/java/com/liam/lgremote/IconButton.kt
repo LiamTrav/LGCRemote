@@ -36,6 +36,12 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         const val SUBS = 17
         const val EXIT = 18
         const val GUIDE = 19
+        const val CH_UP = 20
+        const val CH_DOWN = 21
+        const val UP = 22
+        const val RIGHT = 23
+        const val DOWN = 24
+        const val LEFT = 25
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -91,8 +97,8 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         path.lineTo(x - 0.6f * s, cy + 0.5f * s)
         path.lineTo(x - 1.4f * s, cy + 0.5f * s)
         path.close()
-        c.drawPath(path, fill)
-        stroke.strokeWidth = s * 0.28f
+        stroke.strokeWidth = s * 0.16f
+        c.drawPath(path, if (symbol == 2) stroke else fill)
         val sx = x + 1.25f * s
         val a = s * 0.45f
         if (symbol != 2) c.drawLine(sx - a, cy, sx + a, cy, stroke)
@@ -108,7 +114,7 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
         val cy = height / 2f
         val ic = icon
         if (ic != null) {
-            val sz = (minOf(width, height) * 0.58f).toInt()
+            val sz = (minOf(width, height) * (if (kind == SUBS) 0.76f else 0.58f)).toInt()
             val w = if (ic.intrinsicHeight > 0) sz * ic.intrinsicWidth / ic.intrinsicHeight else sz
             val l = (width - w) / 2
             val t = (height - sz) / 2
@@ -117,6 +123,31 @@ class IconButton(ctx: Context, private val kind: Int, bg: Int) : View(ctx) {
             return
         }
         val s = minOf(width, height) * 0.22f
+        if (kind >= UP) {
+            canvas.save()
+            canvas.rotate((kind - UP) * 90f, cx, cy)
+            path.reset()
+            path.moveTo(cx, cy - s * 0.7f)
+            path.lineTo(cx + s, cy + s * 0.6f)
+            path.lineTo(cx - s, cy + s * 0.6f)
+            path.close()
+            canvas.drawPath(path, fill)
+            canvas.restore()
+            return
+        }
+        if (kind == CH_UP || kind == CH_DOWN) {
+            val d = if (kind == CH_UP) -1f else 1f
+            fill.textSize = s * 1.4f
+            fill.textAlign = Paint.Align.CENTER
+            canvas.drawText("Ch", cx, cy + s * 0.5f, fill)
+            stroke.strokeWidth = s * 0.2f
+            path.reset()
+            path.moveTo(cx - s * 0.7f, cy + d * s * 1.3f)
+            path.lineTo(cx, cy + d * s * 1.9f)
+            path.lineTo(cx + s * 0.7f, cy + d * s * 1.3f)
+            canvas.drawPath(path, stroke)
+            return
+        }
         when (kind) {
             PLAY -> tri(canvas, cx - s * 0.6f, cy, s, true)
             PAUSE -> {

@@ -1,5 +1,6 @@
 package com.liam.lgremote
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +12,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.VolumeProvider
+import android.media.session.PlaybackState
 import android.media.session.MediaSession
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -50,6 +54,13 @@ class KeepAliveService : Service() {
         }
     }
 
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    /** Lets go of the buttons when the phone starts playing its own audio. */
+    private val playback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = updateSession()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -83,18 +94,21 @@ class KeepAliveService : Service() {
         } catch (_: Exception) {
         }
         TvClient.onState = { onTvState() }
+        audio.registerAudioPlaybackCallback(playback, null)
     }
 
     /** Screen off + TV connected + switched on in the menu: claim the volume buttons. Otherwise let go of them. */
     fun updateSession() {
         val pm = getSystemService(PowerManager::class.java)
         val want = Prefs.bool(this, "volScreenOff", true) &&
-            pm != null && !pm.isInteractive &&
-            TvClient.state == TvState.CONNECTED
+            pm != null && (!pm.isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked) &&
+            TvClient.state == TvState.CONNECTED &&
+            !audio.isMusicActive && audio.mode == AudioManager.MODE_NORMAL
         if (want && session == null) {
             try {
                 val s = MediaSession(this, "LGCTV")
                 s.setPlaybackToRemote(volume)
+                s.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0L, 1f).build())
                 s.isActive = true
                 session = s
             } catch (_: Exception) {
@@ -179,6 +193,7 @@ class KeepAliveService : Service() {
         instance = null
         TvClient.onState = null
         releaseSession()
+        audio.unregisterAudioPlaybackCallback(playback)
         if (receiverOn) {
             try {
                 unregisterReceiver(screenReceiver)

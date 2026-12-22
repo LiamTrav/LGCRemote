@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -49,10 +51,8 @@ class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private lateinit var tabBar: View
-    private class Tab(val box: LinearLayout, val icon: ImageView)
-
-    private lateinit var tabViews: List<Tab>
+    private lateinit var header: View
+    private lateinit var miniPad: View
     private var lastVolAt = 0L
     private lateinit var statusView: TextView
     private lateinit var remotePage: View
@@ -72,7 +72,6 @@ class MainActivity : Activity() {
     /** True on a large screen held in landscape: Remote and Pointer are shown side by side. */
     private var split = false
     private lateinit var frame: FrameLayout
-    private lateinit var pointerBottomRow: View
 
     // ------------------------------------------------------------ small UI helpers
 
@@ -240,11 +239,14 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         layoutPages()
         // Lets the "LGC TV is ready" notification show. The connection still works without it.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+        val wanted = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            wanted += Manifest.permission.BLUETOOTH_CONNECT
+            wanted += Manifest.permission.BLUETOOTH_ADVERTISE
         }
+        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 100)
     }
 
     private fun wantsSplit(c: Configuration) = c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp
@@ -278,8 +280,7 @@ class MainActivity : Activity() {
             remotePage.layoutParams = remoteLp
             pointerPage.layoutParams = pointerLp
         }
-        // The pointer's Home/Volume row repeats what the remote beside it already has.
-        pointerBottomRow.visibility = if (split) View.GONE else View.VISIBLE
+        miniPad.visibility = if (split) View.INVISIBLE else View.VISIBLE
     }
 
     @Suppress("DEPRECATION")
@@ -299,6 +300,7 @@ class MainActivity : Activity() {
         TvClient.onChange = { refresh() }
         TvClient.onNotice = { toast(it) }
         ensureService()
+        Bt.start(this)
         TvClient.start()
         refresh()
     }
@@ -335,7 +337,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (forceSetup) {
+        if (current == 1) {
+            setTyping(false)
+        } else if (forceSetup) {
             forceSetup = false
             showPages()
         } else {
@@ -352,32 +356,6 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-        }
-        tabViews = listOf("Remote" to R.drawable.ic_tab_remote, "Pointer" to R.drawable.ic_tab_pointer)
-            .mapIndexed { i, (n, res) ->
-                val icon = ImageView(this).apply {
-                    setImageResource(res)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }
-                val box = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    contentDescription = n
-                    addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)))
-                    setOnClickListener {
-                        current = i
-                        showPages()
-                    }
-                }
-                Tab(box, icon)
-            }
-        for (t in tabViews) bar.addView(t.box, LinearLayout.LayoutParams(0, dp(TAB_TALL), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        tabBar = bar
-        root.addView(bar, MATCH, WRAP)
-
         statusView = TextView(this).apply {
             textSize = 12f
             setTextColor(col("#CFCFCF"))
@@ -385,7 +363,17 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(4), dp(8), dp(8))
             setOnClickListener { if (TvClient.recording) finishRecording() else showMenu() }
         }
-        root.addView(statusView, 0, LinearLayout.LayoutParams(MATCH, WRAP))
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(statusView, LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(tv("\u2630", 24f).apply {
+                setPadding(dp(10), 0, dp(6), 0)
+                contentDescription = "Menu"
+                setOnClickListener { showMenu() }
+            })
+        }
+        header = top
+        root.addView(top, MATCH, WRAP)
 
         remotePage = remotePage()
         pointerPage = pointerPage()
@@ -399,122 +387,131 @@ class MainActivity : Activity() {
         return root
     }
 
+    /** Held over Bluetooth for as long as it is touched; otherwise ordinary network presses. */
+    private fun bindHold(v: View, btName: String, netName: String, repeat: Boolean) {
+        var bt = false
+        val again = object : Runnable {
+            override fun run() {
+                TvClient.button(netName)
+                handler.postDelayed(this, 110)
+            }
+        }
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    buzz(view)
+                    bt = TvClient.hold(btName, true)
+                    if (!bt) {
+                        TvClient.button(netName)
+                        if (repeat) handler.postDelayed(again, 400)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (bt) TvClient.hold(btName, false)
+                    handler.removeCallbacks(again)
+                }
+            }
+            false
+        }
+    }
+
+    private fun icon(kind: Int, desc: String) = IconButton(this, kind, col("#3A3A3A")).apply { contentDescription = desc }
+
+    private fun holdKey(kind: Int, btName: String, netName: String, desc: String, repeat: Boolean = false): View =
+        icon(kind, desc).also { bindHold(it, btName, netName, repeat) }
+
+    private fun tap(v: View, action: () -> Unit) = v.apply {
+        setOnClickListener {
+            buzz(it)
+            action()
+        }
+    }
+
+    private fun setTyping(on: Boolean) {
+        current = if (on) 1 else 0
+        val imm = getSystemService(InputMethodManager::class.java)
+        showPages()
+        if (on) {
+            tvText.requestFocus()
+            tvText.postDelayed({ imm.showSoftInput(tvText, InputMethodManager.SHOW_IMPLICIT) }, 100)
+        } else {
+            imm.hideSoftInputFromWindow(tvText.windowToken, 0)
+        }
+    }
+
     private fun remotePage(): View {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        val power = IconButton(this, IconButton.POWER, col("#8C2A2A")).apply {
-            contentDescription = "Power"
-            setOnClickListener {
-                buzz(it)
+        page.addView(row(1f,
+            tap(IconButton(this, IconButton.POWER, col("#8C2A2A"))) {
                 val hint = TvClient.power()
                 if (hint.isNotEmpty()) toast(hint)
-            }
-        }
-        val tvBtn = IconButton(this, IconButton.ANTENNA, col("#3A3A3A")).apply {
-            contentDescription = "TV"
-            setOnClickListener {
-                buzz(it)
-                TvClient.launch("com.webos.app.livetv")
-            }
-        }
-        val hpBtn = IconButton(this, IconButton.HEADPHONES, col("#3A3A3A")).apply {
-            contentDescription = "Headphones"
-            setOnClickListener {
-                buzz(it)
-                toast(TvClient.runHeadphones())
-            }
-        }
-        page.addView(
-            row(
-                1f, power, tvBtn,
-                IconButton(this, IconButton.INPUT, col("#3A3A3A")).apply {
-                    contentDescription = "Input"
-                    setOnClickListener {
-                        buzz(it)
-                        chooseInput()
-                    }
-                },
-                hpBtn,
-                iconKey(IconButton.SETTINGS, "MENU", "Settings")
-            )
-        )
-
+            },
+            tap(icon(IconButton.ANTENNA, "TV")) { TvClient.launch("com.webos.app.livetv") },
+            tap(icon(IconButton.INPUT, "Input")) { chooseInput() },
+            tap(icon(IconButton.HEADPHONES, "Headphones")) { toast(TvClient.runHeadphones()) },
+            iconKey(IconButton.SETTINGS, "MENU", "Settings")
+        ))
         for (digits in listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))) {
             page.addView(row(0.9f, *digits.map { key(it, it, 20f) }.toTypedArray()))
         }
-        page.addView(row(0.9f, iconKey(IconButton.SUBS, "CC", "Subtitles"), key("0", "0", 20f), iconKey(IconButton.INFO, "INFO", "Info")))
-
-        page.addView(
-            row(
-                1f,
-                appBtn("iplayer", "iP", "#F54997", "#1E1E1E", "BBC iPlayer"),
-                appBtn("emby", "E", "#52B54B", "#1E1E1E", "Emby"),
-                appBtn("netflix", "N", "#E50914", "#FFFFFF", "Netflix")
-            )
-        )
-
-        page.addView(
-            row(
-                0.6f,
-                colourBtn("#E53935", "RED", "Red"),
-                colourBtn("#66BB6A", "GREEN", "Green"),
-                colourBtn("#FDD835", "YELLOW", "Yellow"),
-                colourBtn("#1E3FA8", "BLUE", "Blue")
-            )
-        )
+        val info = key("i", "INFO", 26f).apply { setTypeface(Typeface.SERIF, Typeface.ITALIC) }
+        page.addView(row(0.9f, iconKey(IconButton.SUBS, "CC", "Subtitles"), key("0", "0", 20f), info))
+        page.addView(row(1f,
+            appBtn("iplayer", "iP", "#F54997", "#1E1E1E", "BBC iPlayer"),
+            appBtn("emby", "E", "#52B54B", "#1E1E1E", "Emby"),
+            appBtn("netflix", "N", "#E50914", "#FFFFFF", "Netflix")
+        ))
+        page.addView(row(0.6f,
+            colourBtn("#E53935", "RED", "Red"), colourBtn("#66BB6A", "GREEN", "Green"),
+            colourBtn("#FDD835", "YELLOW", "Yellow"), colourBtn("#1E3FA8", "BLUE", "Blue")
+        ))
 
         val volume = rocker(
             iconKey(IconButton.VOL_UP, "VOLUMEUP", "Volume up", repeat = true),
             iconKey(IconButton.MUTE, "MUTE", "Mute"),
             iconKey(IconButton.VOL_DOWN, "VOLUMEDOWN", "Volume down", repeat = true)
         )
-        val dpad = DpadView(this).apply { onKey = { name -> TvClient.button(name) } }
-        val channel = rocker(
-            key("Ch +", "CHANNELUP", repeat = true),
-            key("Ch -", "CHANNELDOWN", repeat = true)
-        )
-        val zone = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(volume, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
-            addView(dpad, LinearLayout.LayoutParams(0, MATCH, 3.3f))
-            addView(channel, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
-            layoutParams = LinearLayout.LayoutParams(MATCH, 0, 4.4f).apply { setMargins(0, dp(4), 0, dp(4)) }
+        val ok = darkBtn("OK", 18f, "#5A5A5A").apply {
+            background = ripple(col("#5A5A5A"), 40f)
+            bindHold(this, "ENTER", "ENTER", false)
         }
-        page.addView(zone)
-
-        page.addView(
-            row(
-                1f,
-                iconKey(IconButton.BACK, "BACK", "Back"),
-                iconKey(IconButton.HOME, "HOME", "Home"),
-                iconKey(IconButton.GUIDE, "GUIDE", "Guide"),
-                iconKey(IconButton.EXIT, "EXIT", "Exit")
-            )
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row(1f, iconKey(IconButton.HOME, "HOME", "Home"), holdKey(IconButton.UP, "UP", "UP", "Up", true), iconKey(IconButton.GUIDE, "GUIDE", "Guide")))
+            addView(row(1f, holdKey(IconButton.LEFT, "LEFT", "LEFT", "Left", true), ok, holdKey(IconButton.RIGHT, "RIGHT", "RIGHT", "Right", true)))
+            addView(row(1f, iconKey(IconButton.BACK, "BACK", "Back"), holdKey(IconButton.DOWN, "DOWN", "DOWN", "Down", true), iconKey(IconButton.EXIT, "EXIT", "Exit")))
+        }
+        val channel = rocker(
+            icon(IconButton.CH_UP, "Channel up").also { bindKey(it, "CHANNELUP", true) },
+            icon(IconButton.CH_DOWN, "Channel down").also { bindKey(it, "CHANNELDOWN", true) }
         )
+        page.addView(LinearLayout(this).apply {
+            addView(volume, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
+            addView(grid, LinearLayout.LayoutParams(0, MATCH, 3.3f))
+            addView(channel, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
+        }, LinearLayout.LayoutParams(MATCH, 0, 3.6f))
 
-        page.addView(
-            row(
-                1f,
-                iconKey(IconButton.REW, "REWIND", "Rewind"),
-                iconKey(IconButton.PLAY, "PLAY", "Play"),
-                iconKey(IconButton.PAUSE, "PAUSE", "Pause"),
-                iconKey(IconButton.STOP, "STOP", "Stop"),
-                iconKey(IconButton.FF, "FASTFORWARD", "Fast forward")
-            )
-        )
+        val media = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row(1f, iconKey(IconButton.PLAY, "PLAY", "Play"), iconKey(IconButton.PAUSE, "PAUSE", "Pause"), iconKey(IconButton.STOP, "STOP", "Stop")))
+            addView(row(1f,
+                holdKey(IconButton.REW, "LEFT", "REWIND", "Rewind"),
+                holdKey(IconButton.FF, "RIGHT", "FASTFORWARD", "Fast forward"),
+                tap(icon(IconButton.KEYBOARD, "Keyboard")) { setTyping(true) }
+            ))
+        }
+        miniPad = TouchpadView(this)
+        page.addView(LinearLayout(this).apply {
+            addView(media, LinearLayout.LayoutParams(0, MATCH, 3f))
+            addView(miniPad, LinearLayout.LayoutParams(0, MATCH, 2f).apply { setMargins(dp(5), dp(4), dp(5), dp(4)) })
+        }, LinearLayout.LayoutParams(MATCH, 0, 2f))
         return page
     }
 
+    /** The typing view, and the right-hand side on a tablet in landscape. */
     private fun pointerPage(): View {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val pad = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(TouchpadView(context), LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(5), 0, 0, 0) })
-            addView(ScrollStrip(context), LinearLayout.LayoutParams(dp(48), MATCH).apply { setMargins(dp(8), 0, dp(5), 0) })
-            layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f).apply { setMargins(0, dp(4), 0, dp(4)) }
-        }
-        page.addView(pad)
+        page.addView(TouchpadView(this), LinearLayout.LayoutParams(MATCH, 0, 1f).apply { setMargins(dp(5), dp(4), dp(5), dp(4)) })
         tvText = EditText(this).apply {
             hint = "Type here. Enter sends it to the TV"
             setHintTextColor(col("#808080"))
@@ -524,7 +521,6 @@ class MainActivity : Activity() {
             imeOptions = EditorInfo.IME_ACTION_SEND
             background = rr(col("#1E1E1E"))
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            visibility = View.GONE
             setOnEditorActionListener { _, _, _ ->
                 TvClient.sendText(text.toString())
                 setText("")
@@ -539,23 +535,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        page.addView(tvText, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(5), dp(4), dp(5), dp(4)) })
-        val kbBtn = IconButton(this, IconButton.KEYBOARD, col("#3A3A3A")).apply {
-            contentDescription = "Keyboard"
-            setOnClickListener {
-                buzz(it)
-                toggleTvKeyboard()
-            }
-        }
-        page.addView(rowFixed(56, kbBtn, iconKey(IconButton.BACK, "BACK", "Back")))
-        pointerBottomRow = rowFixed(
-                48,
-                iconKey(IconButton.HOME, "HOME", "Home"),
-                iconKey(IconButton.VOL_DOWN, "VOLUMEDOWN", "Volume down", repeat = true),
-                iconKey(IconButton.MUTE, "MUTE", "Mute"),
-                iconKey(IconButton.VOL_UP, "VOLUMEUP", "Volume up", repeat = true)
-            )
-        page.addView(pointerBottomRow)
+        page.addView(tvText, LinearLayout.LayoutParams(MATCH, WRAP))
+        page.addView(rowFixed(48, act("Close") { setTyping(false) }, iconKey(IconButton.BACK, "BACK", "Back")))
         return page
     }
 
@@ -599,40 +580,12 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ state
 
-    private fun toggleTvKeyboard() {
-        val imm = getSystemService(InputMethodManager::class.java)
-        if (tvText.visibility == View.VISIBLE) {
-            tvText.visibility = View.GONE
-            imm.hideSoftInputFromWindow(tvText.windowToken, 0)
-        } else {
-            tvText.visibility = View.VISIBLE
-            tvText.requestFocus()
-            tvText.post { imm.showSoftInput(tvText, InputMethodManager.SHOW_IMPLICIT) }
-        }
-    }
-
     private fun showPages() {
         val setup = TvClient.state == TvState.NOT_SET_UP || forceSetup
-        val showRemote = !setup && (split || current == 0)
-        val showPointer = !setup && (split || current == 1)
-        if (!showPointer && ::tvText.isInitialized && tvText.visibility == View.VISIBLE) toggleTvKeyboard()
         setupPage.visibility = if (setup) View.VISIBLE else View.GONE
-        remotePage.visibility = if (showRemote) View.VISIBLE else View.GONE
-        pointerPage.visibility = if (showPointer) View.VISIBLE else View.GONE
-        tabBar.visibility = if (setup || split) View.GONE else View.VISIBLE
-        statusView.visibility = if (setup) View.GONE else View.VISIBLE
-        tabViews.forEachIndexed { i, t ->
-            val selected = i == current
-            val r = dpf(10f)
-            t.icon.setColorFilter(col(if (selected) "#FFFFFF" else "#BDBDBD"))
-            // Active tab: mid-grey and full height. Inactive: dark like the buttons, slightly shorter.
-            (t.box.layoutParams as LinearLayout.LayoutParams).height = dp(if (selected) TAB_TALL else TAB_SHORT)
-            t.box.requestLayout()
-            t.box.background = GradientDrawable().apply {
-                setColor(col(if (selected) "#5A5A5A" else "#3A3A3A"))
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            }
-        }
+        remotePage.visibility = if (!setup && (split || current == 0)) View.VISIBLE else View.GONE
+        pointerPage.visibility = if (!setup && (split || current == 1)) View.VISIBLE else View.GONE
+        header.visibility = if (setup) View.GONE else View.VISIBLE
     }
 
     private fun refresh() {
@@ -673,13 +626,18 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ TV menu and setup
 
-    private val speeds = listOf("Slow" to 3, "Medium" to 5, "Fast" to 10)
+    private fun pairBluetooth() {
+        Bt.start(this)
+        try {
+            startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE))
+            toast("Now add this phone as a keyboard in the TV's Bluetooth settings")
+        } catch (_: SecurityException) {
+            toast("Allow the Nearby devices permission first")
+        }
+    }
 
     private fun showMenu() {
-        val inverted = Prefs.bool(this, "invScroll", false)
         val volOn = Prefs.bool(this, "volScreenOff", true)
-        val cur = Prefs.int(this, "scrollUnit", 5)
-        val idx = speeds.indexOfFirst { it.second == cur }.coerceAtLeast(0)
         val recLabel = if (TvClient.hasSequence()) "Re-record headphones sequence" else "Record headphones sequence"
         val items = listOf<Pair<String, () -> Unit>>(
             "Reconnect now" to { TvClient.connect() },
@@ -690,19 +648,11 @@ class MainActivity : Activity() {
                 showPages()
             },
             "Pair again" to { TvClient.pairAgain() },
-            "Scroll speed: " + speeds[idx].first to {
-                val n = speeds[(idx + 1) % speeds.size]
-                Prefs.setInt(this, "scrollUnit", n.second)
-                toast("Scroll speed: " + n.first)
-            },
-            "Scroll direction: " + (if (inverted) "inverted" else "normal") to {
-                Prefs.setBool(this, "invScroll", !inverted)
-            },
+            "Pair Bluetooth" to { pairBluetooth() },
             "Volume buttons with screen off: " + (if (volOn) "on" else "off") to {
                 Prefs.setBool(this, "volScreenOff", !volOn)
                 KeepAliveService.refresh()
             },
-            "Hold test" to { showHoldTest() },
             "Show log" to { showLog() }
         )
         showSheet(items)
@@ -758,14 +708,14 @@ class MainActivity : Activity() {
             .setTitle("Record headphones sequence")
             .setMessage(
                 "Turn your headphones on and start from the TV's home screen or live TV.\n\n" +
-                    "Then use the Remote tab to open Settings, go to Sound, Sound Out, Bluetooth device, and connect " +
+                    "Then use the remote to open Settings, go to Sound, Sound Out, Bluetooth device, and connect " +
                     "your headphones. Press one button at a time and let each screen appear before the next press. " +
                     "Use buttons only, not the touchpad.\n\n" +
                     "Tap the red bar at the top when you're done."
             )
             .setPositiveButton("Start") { _, _ ->
                 TvClient.startRecording()
-                current = 0
+                setTyping(false)
                 refresh()
             }
             .setNegativeButton("Cancel", null)
@@ -779,41 +729,6 @@ class MainActivity : Activity() {
             else "Nothing was recorded, so nothing was saved."
         )
         refresh()
-    }
-
-    /** Temporary screen for finding out whether the TV accepts a held button over the network. */
-    private fun showHoldTest() {
-        fun holdable(label: String, press: (Boolean) -> Unit) = darkBtn(label).also { b ->
-            b.setOnTouchListener { v, ev ->
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        buzz(v)
-                        press(true)
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> press(false)
-                }
-                false
-            }
-        }
-        val keys = listOf("\u25C0" to "LEFT", "OK" to "ENTER", "\u25B6" to "RIGHT")
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            addView(tv("A: down flag"))
-            addView(rowFixed(52, *keys.map { (l, n) -> holdable(l) { TvClient.testDownFlag(n, it) } }.toTypedArray()))
-            addView(tv("B: keydown / keyup"))
-            addView(rowFixed(52, *keys.map { (l, n) -> holdable(l) { TvClient.testKeyType(n, it) } }.toTypedArray()))
-            addView(tv("C: media commands (tap)"))
-            addView(rowFixed(52,
-                act("Rewind") { TvClient.testMedia("rewind") },
-                act("Fast forward") { TvClient.testMedia("fastForward") }
-            ))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Hold test")
-            .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Close", null)
-            .show()
     }
 
     private fun showLog() {
